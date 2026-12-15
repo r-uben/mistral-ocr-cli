@@ -449,3 +449,102 @@ def test_persistence_failure_does_not_abort_batch(tmp_path: Path) -> None:
     failed_md = str(markdown_path_for(doc_dir_for(tmp_path / "out", "boom.png"), "boom.png"))
     assert failed_md not in outcome.outputs
     assert len(outcome.outputs) == 2
+
+
+def test_failed_doc_writes_no_placeholder_markdown(tmp_path: Path) -> None:
+    """Failed docs must NEVER write *[OCR Failed]* placeholder markdown files."""
+    img = tmp_path / "broken.png"
+    img.write_bytes(_PNG_1x1)
+
+    def responder(_kwargs):
+        raise RuntimeError("HTTP 503 service unavailable")
+
+    out = tmp_path / "out"
+    proc = FakeMistralProcessor.make(responder, include_images=False)
+    outcome = proc.process(img, output_path=out)
+    assert outcome.exit_code != 0
+
+    doc_dir = doc_dir_for(out, "broken.png")
+    md_path = markdown_path_for(doc_dir, "broken.png")
+    assert not md_path.exists()
+    doc_meta = json.loads((doc_dir / METADATA_FILENAME).read_text())
+    assert doc_meta["status"] == "failed"
+    assert doc_meta["output_path"] == ""
+
+
+def test_empty_markdown_pages_treated_as_failure(tmp_path: Path) -> None:
+    """Whitespace-only page markdown with no images/blocks fails instead of emitting empty .md."""
+    img = tmp_path / "empty.png"
+    img.write_bytes(_PNG_1x1)
+
+    out = tmp_path / "out"
+    proc = FakeMistralProcessor.make(
+        lambda _k: SimpleNamespace(pages=[_page(0, "   \n  ")], finish_reason="length"),
+        include_images=False,
+    )
+    outcome = proc.process(img, output_path=out)
+    assert outcome.exit_code != 0
+    doc_dir = doc_dir_for(out, "empty.png")
+    assert not markdown_path_for(doc_dir, "empty.png").exists()
+    doc_meta = json.loads((doc_dir / METADATA_FILENAME).read_text())
+    assert doc_meta["status"] == "failed"
+    assert "finish_reason=length" in doc_meta["error"]
+
+
+def test_reprocess_failure_removes_stale_markdown(tmp_path: Path) -> None:
+    """If a --reprocess run fails, stale completed .md must not remain on disk."""
+    img = tmp_path / "doc.png"
+    img.write_bytes(_PNG_1x1)
+    out = tmp_path / "out"
+
+    ok_proc = FakeMistralProcessor.make(
+        lambda _k: SimpleNamespace(pages=[_page(0, "good text")]), include_images=False
+    )
+    assert ok_proc.process(img, output_path=out).exit_code == 0
+    md_path = markdown_path_for(doc_dir_for(out, "doc.png"), "doc.png")
+    assert md_path.exists()
+
+    fail_proc = FakeMistralProcessor.make(
+        lambda _k: (_ for _ in ()).throw(RuntimeError("upstream down")), include_images=False
+    )
+    outcome = fail_proc.process(img, output_path=out, reprocess=True)
+    assert outcome.exit_code != 0
+    assert not md_path.exists()
+
+
+def test_image_dir_partial_failure_preserves_succeeded_pages(tmp_path: Path) -> None:
+    """socr per-page PNG dir: succeeded pages stay on disk, failed page has no placeholder."""
+    images_dir = tmp_path / "images"
+    images_dir.mkdir()
+    for name in ("page_0001.png", "page_0002.png", "page_0003.png"):
+        (images_dir / name).write_bytes(_PNG_1x1)
+
+    call_idx = {"n": 0}
+
+    def responder(_kwargs):
+        call_idx["n"] += 1
+        if call_idx["n"] == 2:
+            err = RuntimeError("rate limit exceeded")
+            err.status_code = 429
+            raise err
+        return SimpleNamespace(pages=[_page(0, f"text-{call_idx['n']}")])
+
+    out = tmp_path / "out"
+    proc = FakeMistralProcessor.make(responder, include_images=False, max_retries=0)
+    outcome = proc.process(images_dir, output_path=out)
+
+    assert outcome.exit_code != 0
+    assert outcome.completed == 2
+    assert outcome.failed == 1
+    assert_conforms(
+        out,
+        [
+            ExpectedDoc(rel_key="page_0001.png", pages=1, status="completed"),
+            ExpectedDoc(rel_key="page_0002.png", status="failed"),
+            ExpectedDoc(rel_key="page_0003.png", pages=1, status="completed"),
+        ],
+        require_failures_nonzero_exit=True,
+    )
+    assert (out / "page_0001_png" / "page_0001.md").exists()
+    assert not (out / "page_0002_png" / "page_0002.md").exists()
+    assert (out / "page_0003_png" / "page_0003.md").exists()

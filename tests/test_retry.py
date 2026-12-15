@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
 from mistral_ocr.config import Config
@@ -62,6 +63,19 @@ class TestIsRetryable:
             pass
 
         assert OCRProcessor._is_retryable(InternalServerError()) is True
+
+    def test_httpx_timeout_and_connect_errors_are_retryable(self):
+        assert OCRProcessor._is_retryable(httpx.ReadTimeout("timed out")) is True
+        assert OCRProcessor._is_retryable(httpx.ConnectError("refused")) is True
+
+    def test_sdk_raw_response_status_code(self):
+        err = Exception("rate limited")
+        err.raw_response = SimpleNamespace(status_code=429)
+        assert OCRProcessor._is_retryable(err) is True
+
+        err_401 = Exception("unauthorized")
+        err_401.raw_response = SimpleNamespace(status_code=401)
+        assert OCRProcessor._is_retryable(err_401) is False
 
 
 class TestCallWithRetry:

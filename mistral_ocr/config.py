@@ -42,15 +42,17 @@ class Config:
     verbose: bool = False
 
     @classmethod
-    def from_env(cls, env_file: Path | None = None) -> "Config":
+    def from_env(cls, env_file: Path | None = None, api_key: str | None = None) -> "Config":
         """Load configuration from environment variables."""
         if env_file and env_file.exists():
             load_dotenv(env_file)
         else:
             load_dotenv()
 
-        api_key = os.getenv("MISTRAL_API_KEY")
-        if not api_key:
+        resolved_key = (
+            api_key if api_key is not None else (os.getenv("MISTRAL_API_KEY") or "")
+        ).strip()
+        if not resolved_key:
             raise ValueError(
                 "MISTRAL_API_KEY not found in environment variables. "
                 "Please set it or create a .env file."
@@ -104,8 +106,15 @@ class Config:
         if retry_base_delay < 0:
             raise ValueError(f"RETRY_BASE_DELAY must be non-negative, got: {retry_base_delay}")
 
+        try:
+            max_workers = max(1, int(os.getenv("MAX_WORKERS", "1")))
+        except ValueError as e:
+            raise ValueError(
+                f"MAX_WORKERS must be an integer, got: {os.getenv('MAX_WORKERS')!r}"
+            ) from e
+
         return cls(
-            api_key=api_key,
+            api_key=resolved_key,
             model=os.getenv("MISTRAL_MODEL", "mistral-ocr-latest"),
             max_file_size_mb=max_file_size_mb,
             include_images=os.getenv("INCLUDE_IMAGES", "true").lower() == "true",
@@ -115,7 +124,7 @@ class Config:
             include_blocks=os.getenv("INCLUDE_BLOCKS", "false").lower() == "true",
             confidence_scores_granularity=granularity,
             max_pages=max_pages_val,
-            max_workers=max(1, int(os.getenv("MAX_WORKERS", "1"))),
+            max_workers=max_workers,
             max_retries=max_retries,
             retry_base_delay=retry_base_delay,
             verbose=os.getenv("VERBOSE", "false").lower() == "true",
