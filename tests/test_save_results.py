@@ -77,6 +77,14 @@ class TestHyperlinks:
         body = _proc()._render_page_markdown(_page(hyperlinks=[link]))
         assert "[Link](https://test.com)" in body
 
+    def test_string_hyperlinks_preserved(self):
+        """Real OCR 3/4 SDK returns page.hyperlinks as list[str] URLs."""
+        body = _proc()._render_page_markdown(
+            _page(hyperlinks=["https://example.com/a", "https://example.com/b"])
+        )
+        assert "- [https://example.com/a](https://example.com/a)" in body
+        assert "- [https://example.com/b](https://example.com/b)" in body
+
 
 class TestPageBodyIsCleanBody:
     def test_body_has_no_page_header(self):

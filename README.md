@@ -65,7 +65,7 @@ Arguments:
   INPUT_PATH                        Path to input file or directory (required)
 
 Options:
-  -o, --output-dir PATH             Output root (default: <input-parent>/ocr/). Never required.
+  -o, --output, --output-dir PATH   Output root (default: <input-parent>/ocr/). Never required.
   --api-key TEXT                    Mistral API key (or set MISTRAL_API_KEY env var)
   --model TEXT                      OCR model (default: mistral-ocr-latest)
   --env-file PATH                   Path to .env file
@@ -215,7 +215,7 @@ uv run mypy mistral_ocr/ --ignore-missing-imports
 ## Limitations
 
 - Maximum file size: 50 MB (configurable via `MAX_FILE_SIZE_MB`)
-- Supported formats: PDF, DOCX, PPTX, JPG, JPEG, PNG, WEBP, GIF, BMP, TIFF
+- Supported formats: PDF, DOCX, PPTX, JPG, JPEG, PNG, WEBP, GIF, BMP, TIFF, TIF, AVIF
 
 ## Pricing
 

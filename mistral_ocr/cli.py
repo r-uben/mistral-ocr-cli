@@ -24,18 +24,19 @@ from rich.logging import RichHandler
 
 from . import __version__
 from .config import CONFIDENCE_GRANULARITIES, Config
-from .processor import OCRProcessor, console
-from .utils import format_file_size, get_supported_files
+from .processor import OCRProcessor, console, err_console
+from .utils import format_file_size, get_supported_files, sanitize_error_message
 
 # Get the original working directory if set
-ORIGINAL_CWD = os.environ.get("MISTRAL_OCR_CWD", os.getcwd())
+ORIGINAL_CWD = os.environ.get("MISTRAL_OCR_CWD") or os.getcwd()
 
 
 @click.command()
 @click.argument("input_path", type=click.Path(path_type=Path), required=True)
 @click.option(
-    "--output-dir",
     "-o",
+    "--output",
+    "--output-dir",
     "output_dir",
     type=click.Path(path_type=Path),
     required=False,
@@ -197,6 +198,9 @@ def main(
             file_handler.setLevel(log_level)
             handlers.append(file_handler)
         logging.basicConfig(level=log_level, handlers=handlers, force=True)
+        # Never dump HTTP wire logs / Authorization headers even under -v.
+        for http_logger in ("httpx", "httpx2", "httpcore", "httpcore2"):
+            logging.getLogger(http_logger).setLevel(logging.WARNING)
 
         if not quiet:
             console.print("\n[bold blue]Mistral OCR[/bold blue]")
@@ -207,11 +211,7 @@ def main(
             _dry_run(input_path, output_dir)
             return
 
-        # API key provided via CLI: set it before load_dotenv (won't override).
-        if api_key:
-            os.environ["MISTRAL_API_KEY"] = api_key
-
-        config = Config.from_env(env_file)
+        config = Config.from_env(env_file, api_key=api_key)
 
         if config.verbose and not verbose:
             logging.getLogger().setLevel(logging.DEBUG)
@@ -264,13 +264,13 @@ def main(
             sys.exit(outcome.exit_code)
 
     except ValueError as e:
-        console.print(f"\n[red]Error: {e}[/red]\n")
+        err_console.print(f"Error: {sanitize_error_message(str(e), api_key=api_key)}")
         sys.exit(1)
     except KeyboardInterrupt:
-        console.print("\n[yellow]Processing interrupted by user.[/yellow]\n")
+        err_console.print("Processing interrupted by user.")
         sys.exit(130)
     except Exception as e:
-        console.print(f"\n[red]Unexpected error: {e}[/red]\n")
+        err_console.print(f"Unexpected error: {sanitize_error_message(str(e), api_key=api_key)}")
         logging.debug("Unexpected error", exc_info=True)
         sys.exit(1)
 
