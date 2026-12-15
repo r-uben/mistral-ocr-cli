@@ -199,8 +199,8 @@ def main(
             handlers.append(file_handler)
         logging.basicConfig(level=log_level, handlers=handlers, force=True)
         # Never dump HTTP wire logs / Authorization headers even under -v.
-        logging.getLogger("httpx").setLevel(logging.WARNING)
-        logging.getLogger("httpcore").setLevel(logging.WARNING)
+        for http_logger in ("httpx", "httpx2", "httpcore", "httpcore2"):
+            logging.getLogger(http_logger).setLevel(logging.WARNING)
 
         if not quiet:
             console.print("\n[bold blue]Mistral OCR[/bold blue]")

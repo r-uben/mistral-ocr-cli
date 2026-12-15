@@ -48,7 +48,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
 
-import httpx
 from mistralai.client import Mistral
 from ocr_output_contract import (
     FIGURES_DIRNAME,
@@ -118,6 +117,29 @@ MAX_PAGES_PER_REQUEST = 1000
 #: HTTP statuses that are transient and worth retrying. Everything else in the
 #: 4xx range (401 auth, 400/422 validation, ...) is permanent and must fail fast.
 _RETRYABLE_STATUSES = {429, 500, 502, 503, 504}
+
+#: Exception class names in the MRO that represent transient transport/rate-limit
+#: errors across both ``mistralai`` SDK types and ``httpx2``/``httpx`` without
+#: coupling directly to the SDK's underlying HTTP library package name.
+_TRANSIENT_EXCEPTION_NAMES = frozenset(
+    {
+        "RateLimitError",
+        "InternalServerError",
+        "ServiceUnavailableError",
+        "TransportError",
+        "TimeoutException",
+        "ConnectTimeout",
+        "ReadTimeout",
+        "WriteTimeout",
+        "PoolTimeout",
+        "ConnectError",
+        "NetworkError",
+        "RemoteProtocolError",
+        "ReadError",
+        "WriteError",
+        "CloseError",
+    }
+)
 
 #: Matches a markdown inline image link ``![alt](target)``, capturing the alt
 #: text and the raw target separately. Used to rewrite/strip the API's inline
@@ -280,11 +302,10 @@ class OCRProcessor:
         whose status we cannot read is treated as non-retryable (fail fast)
         rather than blindly retried.
         """
-        # SDK-typed rate limit / server errors
-        for exc_name in ("RateLimitError", "InternalServerError", "ServiceUnavailableError"):
-            if type(error).__name__ == exc_name:
-                return True
-        # httpx-level / SDK HTTP status errors: only the transient set retries.
+        # SDK-typed rate limit / server errors and httpx2/httpx transport errors
+        if any(cls.__name__ in _TRANSIENT_EXCEPTION_NAMES for cls in type(error).__mro__):
+            return True
+        # SDK HTTP status errors: only the transient set retries.
         status = getattr(getattr(error, "response", None), "status_code", None)
         if status is None:
             status = getattr(getattr(error, "raw_response", None), "status_code", None)
@@ -292,8 +313,9 @@ class OCRProcessor:
             status = getattr(error, "status_code", None)
         if isinstance(status, int):
             return status in _RETRYABLE_STATUSES
-        # Network-level transient errors (stdlib + httpx TransportError/TimeoutException).
-        return isinstance(error, (TimeoutError, ConnectionError, OSError, httpx.TransportError))
+        # Stdlib network-level transient errors retry; an SDKError with no readable
+        # status is permanent (fail fast).
+        return isinstance(error, (TimeoutError, ConnectionError, OSError))
 
     def _retry_op(self, fn: Callable[[], _T]) -> _T:
         """Execute ``fn`` with exponential backoff on transient errors."""
